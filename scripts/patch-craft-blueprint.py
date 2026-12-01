@@ -42,15 +42,35 @@ if EXE_LINE not in src:
         sys.exit(f"upstream recipe changed: cannot attach {EXE_LINE}")
     src = src.replace(anchor, anchor + "\n        " + EXE_LINE)
 
-# Finish-page "Launch Orneos" checkbox (checked by default). Craft's stock .nsi never sets
-# MUI_FINISHPAGE_RUN. Injected via nsis_include (before MUI pages). Skipped on silent /S updates.
-RUN_LINE = (
-    'self.defines["nsis_include"] = '
-    '\'!define MUI_FINISHPAGE_RUN "$INSTDIR/bin/orneos.exe"\''
-)
+# Launching Orneos after install, injected via nsis_include (top level of Craft's .nsi, before the MUI pages):
+# - the finish-page "Launch Orneos" checkbox (Craft's stock .nsi never sets MUI_FINISHPAGE_RUN);
+# - after an update: the client's updater runs the installer with `/S /launch` and quits (ocupdater.cpp), but
+#   Craft's .nsi ignores /launch (upstream relies on its MSI for that), so the app stayed closed and nothing
+#   synced until the next login. .onInstSuccess starts it again, only when /launch is given (a silent
+#   deployment by an admin, plain /S, stays silent).
+# Both go through explorer.exe: the installer runs elevated, and the client must run as the user.
+NSIS_INCLUDE = "\n".join([
+    '!include "FileFunc.nsh"',
+    '!include "LogicLib.nsh"',
+    '!define MUI_FINISHPAGE_RUN ""',
+    '!define MUI_FINISHPAGE_RUN_FUNCTION OrneosLaunch',
+    'Function OrneosLaunch',
+    '    Exec \'"$WINDIR\\explorer.exe" "$INSTDIR\\bin\\orneos.exe"\'',
+    'FunctionEnd',
+    'Function .onInstSuccess',
+    '    ${GetParameters} $R0',
+    '    ClearErrors',
+    '    ${GetOptions} $R0 "/launch" $R1',
+    '    ${IfNot} ${Errors}',
+    '        Call OrneosLaunch',
+    '    ${EndIf}',
+    'FunctionEnd',
+])
+RUN_LINE = f'self.defines["nsis_include"] = {NSIS_INCLUDE!r}'
 if RUN_LINE not in src:
     if EXE_LINE not in src:
-        sys.exit("upstream recipe changed: cannot attach MUI_FINISHPAGE_RUN")
+        sys.exit("upstream recipe changed: cannot attach nsis_include")
+    src = re.sub(r'\n[ \t]*self\.defines\["nsis_include"\] = .*', "", src)  # an earlier version of this patch
     src = src.replace(EXE_LINE, EXE_LINE + "\n        " + RUN_LINE)
 
 # Installer icon (Craft's own by default)
