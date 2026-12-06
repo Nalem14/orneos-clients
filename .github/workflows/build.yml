@@ -170,7 +170,10 @@ jobs:
           # The recipe names the installer, its shortcuts (the executable) and the uninstall entry: Orneos
           python scripts/patch-craft-blueprint.py "${{ github.workspace }}\${{ env.CRAFT_TARGET }}\etc\blueprints\locations\craft-blueprints-nextcloud\nextcloud-client\nextcloud-client.py" desktop\Orneos-installer.ico
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          craft --src-dir "${{ github.workspace }}\upstream" nextcloud-client
+          # -i (ignore installed): the cache restores the previous build of nextcloud-client, and Craft would say
+          # "up to date, nothing to do" and package it again with its old build number (02/12: the 2633612
+          # installer shipped the 2633416 client, which then offered the same update in a loop)
+          craft -i --src-dir "${{ github.workspace }}\upstream" nextcloud-client
           craft --src-dir "${{ github.workspace }}\upstream" --package nextcloud-client
           # Craft writes <craft root>\tmp\nextcloud-client-<…>.exe
           New-Item -ItemType Directory -Force dist | Out-Null
@@ -185,6 +188,10 @@ jobs:
           foreach ($f in @('bin\orneos.exe', 'bin\orneoscmd.exe', 'bin\orneossync.dll')) {
             if (!($listing | Select-String -SimpleMatch $f -Quiet)) { Write-Error "installer is missing $f"; exit 1 }
           }
+          # ...and the client of this build: the updater compares this number and offers the update again otherwise
+          & "C:\Program Files\7-Zip\7z.exe" e -y -o"$env:RUNNER_TEMP\client" $payload.FullName 'bin\orneos.exe' | Out-Null
+          $built = (Get-Item "$env:RUNNER_TEMP\client\orneos.exe").VersionInfo.FileVersion
+          if ($built -ne $version) { Write-Error "orneos.exe is $built, expected $version"; exit 1 }
           Get-ChildItem dist
       # The files also go to the draft release: artifacts only carry them there (kept 5 days, not forever)
       - id: upload
