@@ -65,13 +65,42 @@ NSIS_INCLUDE = "\n".join([
     '        Call OrneosLaunch',
     '    ${EndIf}',
     'FunctionEnd',
+    # Locked DLLs (preInstallHook: after the previous version's uninstaller, before 7za). With the files on demand
+    # (CfApi), Explorer keeps bin\CfApiShellExtensions.dll loaded, and with it orneos_csync.dll, Qt6Core.dll… The
+    # uninstaller leaves them, 7za cannot overwrite them and Craft ignores its exit code: the 09/12 report had the
+    # 2634010 client with the previous orneos_csync.dll, whose build string rejects the new VFS plugins
+    # ("Plugin has wrong version", then qFatal at every start). A loaded DLL can still be renamed: move it aside,
+    # delete it at the next restart, and 7za writes the new one.
+    'Function OrneosFreeLocked',
+    '    Delete "$INSTDIR\\bin\\*.orneos-old"',
+    '    FindFirst $R0 $R1 "$INSTDIR\\bin\\*.dll"',
+    '    ${DoWhile} $R1 != ""',
+    '        StrCpy $R2 0',
+    '        ${Do}',
+    '            IntOp $R2 $R2 + 1',
+    '        ${LoopWhile} ${FileExists} "$INSTDIR\\bin\\$R1.$R2.orneos-old"',
+    '        ClearErrors',
+    '        Rename "$INSTDIR\\bin\\$R1" "$INSTDIR\\bin\\$R1.$R2.orneos-old"',
+    '        ${IfNot} ${Errors}',
+    '            Delete /REBOOTOK "$INSTDIR\\bin\\$R1.$R2.orneos-old"',
+    '            DetailPrint "In use, replaced: $R1"',
+    '        ${EndIf}',
+    '        FindNext $R0 $R1',
+    '    ${Loop}',
+    '    FindClose $R0',
+    'FunctionEnd',
 ])
+HOOK_LINE = 'self.defines["preInstallHook"] = "Call OrneosFreeLocked"'
 RUN_LINE = f'self.defines["nsis_include"] = {NSIS_INCLUDE!r}'
 if RUN_LINE not in src:
     if EXE_LINE not in src:
         sys.exit("upstream recipe changed: cannot attach nsis_include")
     src = re.sub(r'\n[ \t]*self\.defines\["nsis_include"\] = .*', "", src)  # an earlier version of this patch
     src = src.replace(EXE_LINE, EXE_LINE + "\n        " + RUN_LINE)
+if HOOK_LINE not in src:
+    if 'self.defines["preInstallHook"]' in src:
+        sys.exit("upstream recipe changed: it sets its own preInstallHook")
+    src = src.replace(RUN_LINE, RUN_LINE + "\n        " + HOOK_LINE)
 
 # Installer icon (Craft's own by default)
 ICON_ANCHOR = 'self.applicationExecutable = "orneos"'
