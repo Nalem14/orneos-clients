@@ -36,7 +36,10 @@ fi
 # 5. macOS: Sparkle accepts only updates signed with our key (private half on the orneos.eu server, used by
 #    tools/client-release.php); and the local network permission text names us
 PLIST="$SRC/cmake/modules/MacOSXBundleInfo.plist.in"
-replace "$PLIST" '<string>c3RcfDWDayvsYSZW8FhZN1UOJhvPVN30zleb4zOqbtU=</string>' "<string>$(cat "$HERE/desktop/sparkle-ed25519.pub")</string>"
+# Since 35.0.6 the key is a CMake variable set in NEXTCLOUD.cmake; before, it is written in the plist template
+SPARKLE_FILE="$PLIST"
+if grep -q '@APPLICATION_SPARKLE_PUBLIC_ED_KEY@' "$PLIST"; then SPARKLE_FILE="$SRC/NEXTCLOUD.cmake"; fi
+replace "$SPARKLE_FILE" 'c3RcfDWDayvsYSZW8FhZN1UOJhvPVN30zleb4zOqbtU=' "$(cat "$HERE/desktop/sparkle-ed25519.pub")"
 replace "$PLIST" 'Nextcloud needs access to your local network to connect to Nextcloud servers hosted there.' 'Orneos needs access to your local network to reach the Orneos servers.'
 
 # 6. Build number (35.0.0.<n>, compared by the updater): every platform reads it from VERSION.cmake
