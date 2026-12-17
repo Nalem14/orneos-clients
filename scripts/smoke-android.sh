@@ -17,7 +17,8 @@ ACTIVITY=$(adb shell cmd package resolve-activity --brief -a android.intent.acti
 [[ "$ACTIVITY" == "$PKG"/* ]] || fail "no icon to open it with ($ACTIVITY)"
 start() {
     adb logcat -c || true
-    local out; out=$(adb shell am start -W -n "$ACTIVITY" | tr -d '\r'); echo "$out"
+    # A clean task: the browser opened to sign in stays on top of the app's own, and would come back instead of the app
+    local out; out=$(adb shell am start -W --activity-clear-task -n "$ACTIVITY" | tr -d '\r'); echo "$out"
     [[ "$out" == *"Status: ok"* ]] || fail "does not open"
     for _ in $(seq "${SMOKE_SECONDS:-40}"); do
         sleep 1
