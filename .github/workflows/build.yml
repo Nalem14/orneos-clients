@@ -1,15 +1,21 @@
 # Orneos clients: every day, look for a new official Nextcloud release; when there is one, bump versions.env,
 # build the branded desktop apps on it (Linux, Windows, macOS; unsigned) and attach them to a draft GitHub release.
-# Android only gets a compile check here: the signing key never leaves the server, which builds the signed APK
-# (tools/client-build.sh in the orneos.eu repository) and publishes everything after a test install.
+# The Android apps are built here too (debug) and opened on an emulator: the signing key never leaves the server, which
+# builds the signed APK (tools/client-build.sh in the orneos.eu repository) once the job named after its version passed.
 name: Build Orneos clients
 on:
   schedule:
     - cron: '17 5 * * *'
   workflow_dispatch:
+    inputs:
+      what:
+        description: 'What to build'
+        type: choice
+        options: [all, mobile, desktop]
+        default: all
   push:
     branches: [main]
-    paths: ['versions.env', 'desktop/**', 'android/**', 'talk/**', 'talk-desktop/**', 'scripts/**', '.github/workflows/**']
+    paths: ['versions.env', 'desktop/**', 'android/**', 'talk/**', 'talk-desktop/**', 'passwords/**', 'scripts/**', '.github/workflows/**']
 
 permissions:
   contents: write
@@ -26,62 +32,128 @@ jobs:
       android: ${{ steps.v.outputs.android }}
       talk: ${{ steps.v.outputs.talk }}
       talk_desktop: ${{ steps.v.outputs.talk_desktop }}
-      changed: ${{ steps.bump.outputs.changed }}
+      passwords: ${{ steps.v.outputs.passwords }}
+      build_desktop: ${{ steps.bump.outputs.desktop }}
+      build_mobile: ${{ steps.bump.outputs.mobile }}
       buildnr: ${{ steps.v.outputs.buildnr }}
     steps:
       - uses: actions/checkout@v4
       - name: New official release?
         id: bump
-        env: { GH_TOKEN: '${{ github.token }}' }
+        env:
+          GH_TOKEN: '${{ github.token }}'
+          WHAT: ${{ github.event_name == 'schedule' && 'new' || inputs.what || 'all' }}
         run: |
           scripts/check-upstream.sh --write
           . ./versions.env
-          if git diff --quiet versions.env; then
+          desktop=false; mobile=false
+          case "$WHAT" in all) desktop=true; mobile=true ;; desktop) desktop=true ;; mobile) mobile=true ;; esac
+          # The scheduled run only builds what has a new official release: an Android release is no reason to send
+          # every computer the same desktop version again
+          if [ "$WHAT" = new ]; then
+            git diff -U0 versions.env | grep -qE '^\+(DESKTOP|TALK_DESKTOP)_TAG=' && desktop=true
+            git diff -U0 versions.env | grep -qE '^\+(ANDROID|TALK|PASSWORDS)_TAG=' && mobile=true
             # A failed build is retried every day until the current official version has its desktop release
             # (04/11: v35.0.3 failed once, then nothing was built for 5 days)
-            if gh release list --repo "${{ github.repository }}" --limit 20 --json name --jq '.[].name' \
-                | grep -qF "Orneos desktop $DESKTOP_TAG "; then
-              echo "changed=false" >> "$GITHUB_OUTPUT"
-            else
-              echo "no desktop release for $DESKTOP_TAG yet: building again"
-              echo "changed=true" >> "$GITHUB_OUTPUT"
+            if ! gh release list --repo "${{ github.repository }}" --limit 20 --json name --jq '.[].name' \
+                | grep -F "Orneos desktop $DESKTOP_TAG " >/dev/null; then
+              echo "no desktop release for $DESKTOP_TAG yet: building"
+              desktop=true
             fi
-          else
-            git config user.name "orneos-bot" && git config user.email "contact@orneos.eu"
-            . ./versions.env && git commit -qam "Upstream: desktop $DESKTOP_TAG, android $ANDROID_TAG" && git push
-            echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
+          if ! git diff --quiet versions.env; then
+            git config user.name "orneos-bot" && git config user.email "contact@orneos.eu"
+            git commit -qam "Upstream: desktop $DESKTOP_TAG, android $ANDROID_TAG, talk $TALK_TAG" && git push
+          fi
+          echo "desktop=$desktop mobile=$mobile"
+          { echo "desktop=$desktop"; echo "mobile=$mobile"; } >> "$GITHUB_OUTPUT"
       - id: v
         # Build number: UTC year, day, hour (same scheme as tools/client-build.sh on the server), compared by the updater
         run: |
           . ./versions.env
-          { echo "desktop=$DESKTOP_TAG"; echo "android=$ANDROID_TAG"; echo "talk=$TALK_TAG"; echo "talk_desktop=$TALK_DESKTOP_TAG"; echo "buildnr=$(date -u +%y%j%H)"; } >> "$GITHUB_OUTPUT"
+          { echo "desktop=$DESKTOP_TAG"; echo "android=$ANDROID_TAG"; echo "talk=$TALK_TAG"; echo "talk_desktop=$TALK_DESKTOP_TAG"; echo "passwords=$PASSWORDS_TAG"; echo "buildnr=$(date -u +%y%j%H)"; } >> "$GITHUB_OUTPUT"
 
-  # The scheduled run only builds when a new official release came out
+  # Android: tools/client-watch.php (orneos.eu) reads these job names ("android 35.1.1") and publishes an app only
+  # when the last finished job of its version passed. Keep the names.
   android:
+    name: android ${{ needs.upstream.outputs.android }}
     needs: upstream
-    if: github.event_name != 'schedule' || needs.upstream.outputs.changed == 'true'
+    if: needs.upstream.outputs.build_mobile == 'true'
     runs-on: ubuntu-latest
+    permissions: { contents: read }
     steps:
       - uses: actions/checkout@v4
       - run: git clone -q --depth 1 --branch ${{ needs.upstream.outputs.android }} https://github.com/nextcloud/android.git upstream
       - run: scripts/apply-android.sh upstream
       - run: scripts/build-android.sh upstream debug
+      - name: Allow the emulator to use the processor (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Open the app on a phone
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          script: scripts/smoke-android.sh "$(ls upstream/app/build/outputs/apk/generic/debug/*.apk | head -1)" eu.orneos.files
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: smoke-android, path: 'smoke-*', if-no-files-found: ignore }
 
-  # Orneos Meet (nextcloud/talk-android): compile check; the signed APK is built on the server like Android's
   talk:
+    name: talk ${{ needs.upstream.outputs.talk }}
     needs: upstream
-    if: github.event_name != 'schedule' || needs.upstream.outputs.changed == 'true'
+    if: needs.upstream.outputs.build_mobile == 'true'
     runs-on: ubuntu-latest
+    permissions: { contents: read }
     steps:
       - uses: actions/checkout@v4
       - run: git clone -q --depth 1 --branch ${{ needs.upstream.outputs.talk }} https://github.com/nextcloud/talk-android.git upstream
       - run: scripts/apply-talk.sh upstream
       - run: scripts/build-android.sh upstream debug
+      - name: Allow the emulator to use the processor (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Open the app on a phone
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          script: scripts/smoke-android.sh "$(ls upstream/app/build/outputs/apk/generic/debug/*.apk | head -1)" eu.orneos.talk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: smoke-talk, path: 'smoke-*', if-no-files-found: ignore }
+
+  passwords:
+    name: passwords ${{ needs.upstream.outputs.passwords }}
+    needs: upstream
+    if: needs.upstream.outputs.build_mobile == 'true'
+    runs-on: ubuntu-latest
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v4
+      - run: git clone -q --depth 1 --branch ${{ needs.upstream.outputs.passwords }} https://github.com/hegocre/NextcloudPasswords.git upstream
+      - run: scripts/apply-passwords.sh upstream
+      - run: scripts/build-android.sh upstream debug
+        env: { ORNEOS_FLAVOR: '' }
+      - name: Allow the emulator to use the processor (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Open the app on a phone
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          script: scripts/smoke-android.sh "$(ls upstream/app/build/outputs/apk/debug/*.apk | head -1)" eu.orneos.passwords.debug
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: smoke-passwords, path: 'smoke-*', if-no-files-found: ignore }
 
   linux:
     needs: upstream
-    if: github.event_name != 'schedule' || needs.upstream.outputs.changed == 'true'
+    if: needs.upstream.outputs.build_desktop == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -116,7 +188,7 @@ jobs:
   # KDE Craft, as in upstream's windows-build-and-test.yml; NSIS installer (Packager/PackageType in craftmaster.ini)
   windows:
     needs: upstream
-    if: github.event_name != 'schedule' || needs.upstream.outputs.changed == 'true'
+    if: needs.upstream.outputs.build_desktop == 'true'
     runs-on: windows-2022
     env:
       CRAFT_TARGET: windows-msvc2022_64-cl
@@ -228,7 +300,7 @@ jobs:
   # One DMG per processor: the client sends its buildArch to the update feed, which answers with the matching one.
   macos:
     needs: upstream
-    if: github.event_name != 'schedule' || needs.upstream.outputs.changed == 'true'
+    if: needs.upstream.outputs.build_desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -288,7 +360,7 @@ jobs:
   # Orneos Meet for desktop (nextcloud/talk-desktop, Electron): official branding hook, unsigned like the sync client
   meet-desktop:
     needs: upstream
-    if: github.event_name != 'schedule' || needs.upstream.outputs.changed == 'true'
+    if: needs.upstream.outputs.build_desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -356,6 +428,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { path: dist }
+      - run: rm -rf dist/smoke-* # screens of the Android tests, not for the release
       - name: Draft release
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |

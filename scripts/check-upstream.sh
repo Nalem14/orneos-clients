@@ -4,15 +4,20 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . ./versions.env
-latest() { # repo (nextcloud/<repo>, or owner/repo), tag regex (final releases only: no rc/beta)
+# Highest final release of a repo (no rc/beta). The name in front of the number changes over time: Android went from
+# stable-35.0.2 to 35.1.0 and Talk from v25.0.2 to 25.1.0 in November 2026, and looking only for the old form
+# answered "up to date" for a month. So the number alone decides, whatever the prefix (none, "v" or "stable-").
+latest() { # repo (nextcloud/<repo>, or owner/repo), current tag (never goes back below it)
     local repo="$1"; [[ "$repo" == */* ]] || repo="nextcloud/$repo"
-    git ls-remote --tags --refs "https://github.com/$repo.git" | grep -oE "refs/tags/$2$" | sed 's#refs/tags/##' | sort -V | tail -1
+    local tags; tags=$(git ls-remote --tags --refs "https://github.com/$repo.git" | sed 's#.*refs/tags/##')
+    { echo "$2"; echo "$tags"; } | grep -E '^(v|stable-)?[0-9]+\.[0-9]+\.[0-9]+$' \
+        | awk '{ n = $0; sub(/^(v|stable-)/, "", n); print n, $0 }' | sort -s -k1,1V | awk '$1 != last { tag = $2; last = $1 } END { print tag }'
 }
-NEW_DESKTOP=$(latest desktop 'v[0-9]+\.[0-9]+\.[0-9]+')
-NEW_ANDROID=$(latest android 'stable-[0-9]+\.[0-9]+\.[0-9]+')
-NEW_TALK=$(latest talk-android 'v[0-9]+\.[0-9]+\.[0-9]+')
-NEW_TALK_DESKTOP=$(latest talk-desktop 'v[0-9]+\.[0-9]+\.[0-9]+')
-NEW_PASSWORDS=$(latest hegocre/NextcloudPasswords 'v[0-9]+\.[0-9]+\.[0-9]+')
+NEW_DESKTOP=$(latest desktop "$DESKTOP_TAG")
+NEW_ANDROID=$(latest android "$ANDROID_TAG")
+NEW_TALK=$(latest talk-android "$TALK_TAG")
+NEW_TALK_DESKTOP=$(latest talk-desktop "$TALK_DESKTOP_TAG")
+NEW_PASSWORDS=$(latest hegocre/NextcloudPasswords "$PASSWORDS_TAG")
 changed=0
 [ "$NEW_DESKTOP" != "$DESKTOP_TAG" ] && { echo "desktop: $DESKTOP_TAG -> $NEW_DESKTOP"; changed=1; }
 [ "$NEW_ANDROID" != "$ANDROID_TAG" ] && { echo "android: $ANDROID_TAG -> $NEW_ANDROID"; changed=1; }

@@ -57,31 +57,31 @@ if not found:
 print(f"photos upload path set in {found} languages")
 PY
 
-# 5. Same official tag, new overlay: versionBuild is the stable increment (90–99) added into
-#    versionCode. Upstream ships 90; ANDROID_REVISION in versions.env takes the next slot.
-#    versionName stays 35.0.x. Idempotent. 0 leaves the official number untouched.
+# 5. Same official tag, new overlay: the last two digits of versionCode are the stable increment (90–99).
+#    Upstream ships 90; ANDROID_REVISION in versions.env takes the next slot. Written "versionCode = 350010190"
+#    since 35.1.0, "val versionBuild = 90" before. versionName does not change. Idempotent. 0 leaves the official number.
 REV=$(sed -n 's/^ANDROID_REVISION=//p' "$HERE/versions.env")
 python3 - "$GRADLE" "${REV:-0}" <<'PY'
 import re, sys
 p, rev = sys.argv[1], int(sys.argv[2])
+s = open(p).read()
+m = re.search(r'(val versionBuild = )(\d+)', s) or re.search(r'(versionCode = )(\d{9})\b', s)
+if not m:
+    sys.exit('upstream changed: versionCode not found in ' + p)
+current = int(m.group(2))
+if not 90 <= current % 100 <= 99:
+    sys.exit(f'upstream version {current} is not a stable build')
 if rev == 0:
     sys.exit(0)
-s = open(p).read()
-m = re.search(r'val versionBuild = (\d+)', s)
-if not m:
-    sys.exit('upstream changed: versionBuild not found in ' + p)
-current = int(m.group(1))
-if not 90 <= current <= 99:
-    sys.exit(f'upstream versionBuild {current} is not a stable build')
-target = 90 + rev
-if not 90 <= target <= 99:
+target = current // 100 * 100 + 90 + rev
+if not 0 < rev <= 9:
     sys.exit(f'ANDROID_REVISION {rev} leaves the stable band 90-99')
 if target < current:
-    sys.exit(f'ANDROID_REVISION {rev} would downgrade versionBuild {current} to {target}')
+    sys.exit(f'ANDROID_REVISION {rev} would downgrade {current} to {target}')
 if target != current:
-    s = s.replace(f'val versionBuild = {current}', f'val versionBuild = {target}', 1)
+    s = s[:m.start()] + m.group(1) + str(target) + s[m.end():]
     open(p, 'w').write(s)
-    print(f'versionBuild {current} -> {target}')
+    print(f'version {current} -> {target}')
 PY
 
 echo "android overlay applied on $(git -C "$SRC" describe --tags 2>/dev/null || echo "$SRC")"
