@@ -17,7 +17,8 @@ ACTIVITY=$(adb shell cmd package resolve-activity --brief -a android.intent.acti
 [[ "$ACTIVITY" == "$PKG"/* ]] || fail "no icon to open it with ($ACTIVITY)"
 start() {
     adb logcat -c || true
-    adb shell am start -W -n "$ACTIVITY" | tee /dev/stderr | grep -q "Status: ok" || fail "does not open"
+    local out; out=$(adb shell am start -W -n "$ACTIVITY" | tr -d '\r'); echo "$out"
+    [[ "$out" == *"Status: ok"* ]] || fail "does not open"
     for _ in $(seq "${SMOKE_SECONDS:-40}"); do
         sleep 1
         [ -n "$(adb shell pidof "$PKG" | tr -d '\r')" ] || fail "the app quit by itself"
@@ -25,7 +26,8 @@ start() {
     adb logcat -d > "$LOG"
     if grep -A3 -E "FATAL EXCEPTION|Fatal signal" "$LOG" | grep -qF "$PKG"; then fail "the app crashed"; fi
     if grep -qF "ANR in $PKG" "$LOG"; then fail "the app froze"; fi
-    adb shell dumpsys activity activities | grep -E "(top|m)ResumedActivity" | grep -qF "$PKG/" || fail "the app is not on screen"
+    # A screen of the app was drawn. Not "is in front": Meet opens the browser to sign in
+    grep -qF "Displayed $PKG/" "$LOG" || fail "no screen of the app was shown"
 }
 start
 adb exec-out screencap -p > "smoke-$PKG.png"
