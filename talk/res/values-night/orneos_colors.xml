@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Screens before sign-in; afterwards the app takes the colour of the cloud -->
-    <color name="colorPrimary">#002FA7</color>
+    <!-- Klein, lighter: upstream puts white text on this colour (sign-in) and also writes with it on black (forms) -->
+    <color name="colorPrimary">#3D6BE5</color>
 </resources>
