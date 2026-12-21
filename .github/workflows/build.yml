@@ -231,6 +231,18 @@ jobs:
             python "${{ env.CRAFT_MASTER_LOCATION }}\CraftMaster.py" --config "${{ env.CRAFT_MASTER_CONFIG }}" --target ${{ env.CRAFT_TARGET }} -c $args
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+          # nextcloud/craft force-pushes its master (16/11, 19/12): Craft then merges it into the cached craft-core
+          # checkout and stops on conflicts. Align that checkout on upstream first, so the cache never needs a bump.
+          $core = "${{ github.workspace }}\${{ env.CRAFT_TARGET }}\craft"
+          if (Test-Path "$core\.git") {
+            & git -C $core fetch -q origin
+            if ($LASTEXITCODE -eq 0) {
+              & git -C $core checkout -q -B master origin/master
+              & git -C $core reset -q --hard origin/master
+              & git -C $core clean -q -xdf
+            }
+            $global:LASTEXITCODE = 0
+          }
           craft --add-blueprint-repository "https://github.com/nextcloud/craft-blueprints-kde.git|${{ steps.refs.outputs.kde }}|"
           craft --add-blueprint-repository "https://github.com/nextcloud/craft-blueprints-nextcloud.git|${{ steps.refs.outputs.nextcloud }}|"
           craft craft
