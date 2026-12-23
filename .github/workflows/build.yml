@@ -222,6 +222,12 @@ jobs:
       # with "Committer identity unknown" as soon as nextcloud/craft master moves (16/11: force-pushed)
       - run: git config --global user.name "orneos-bot" && git config --global user.email "contact@orneos.eu"
         shell: bash
+      # invent.kde.org refuses GitHub's machines (23/12: HTTP 403 on three attempts in two hours): git reads KDE's
+      # official GitHub mirrors instead, here and wherever Craft clones by itself
+      - run: |
+          git config --global url."https://github.com/KDE/".insteadOf "https://invent.kde.org/packaging/"
+          git config --global --add url."https://github.com/KDE/".insteadOf "https://invent.kde.org/sdk/"
+        shell: bash
       - name: Craft refs
         id: refs
         shell: bash
@@ -242,10 +248,6 @@ jobs:
         run: |
           if (!(Test-Path "${{ env.CRAFT_MASTER_LOCATION }}")) {
             & cmd /C "git clone -q --depth=1 https://invent.kde.org/packaging/craftmaster.git ${{ env.CRAFT_MASTER_LOCATION }} 2>&1"
-            # KDE's server sometimes refuses (23/12: HTTP 403): its official GitHub mirror has the same commits
-            if ($LASTEXITCODE -ne 0) {
-              & cmd /C "git clone -q --depth=1 https://github.com/KDE/craftmaster.git ${{ env.CRAFT_MASTER_LOCATION }} 2>&1"
-            }
           }
           function craft() {
             python "${{ env.CRAFT_MASTER_LOCATION }}\CraftMaster.py" --config "${{ env.CRAFT_MASTER_CONFIG }}" --target ${{ env.CRAFT_TARGET }} -c $args
@@ -399,7 +401,8 @@ jobs:
         include:
           - { os: ubuntu-latest, build: 'build:linux', package: 'package:linux', label: linux-x64 }
           - { os: windows-latest, build: 'build:windows:x64', package: 'package:windows:x64:exe', label: windows-x64 }
-          - { os: macos-15, build: 'build:mac', package: 'package:mac', label: macos-universal }
+          # macos-26: no macos-15 machine was free on 23/12 (three attempts, 15 minutes each)
+          - { os: macos-26, build: 'build:mac', package: 'package:mac', label: macos-universal }
     runs-on: ${{ matrix.os }}
     # talk-desktop defaults CHANNEL to "dev" (title bar "… Dev"); published builds must be stable
     env:
