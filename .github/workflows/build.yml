@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: write
+  actions: read # results of the previous builds
 
 concurrency:
   group: build
@@ -53,13 +54,28 @@ jobs:
           if [ "$WHAT" = new ]; then
             git diff -U0 versions.env | grep -qE '^\+(DESKTOP|TALK_DESKTOP)_TAG=' && desktop=true
             git diff -U0 versions.env | grep -qE '^\+(ANDROID|TALK|PASSWORDS)_TAG=' && mobile=true
-            # A failed build is retried every day until the current official version has its desktop release
-            # (04/11: v35.0.3 failed once, then nothing was built for 5 days)
-            if ! gh release list --repo "${{ github.repository }}" --limit 20 --json name --jq '.[].name' \
-                | grep -F "Orneos desktop $DESKTOP_TAG " >/dev/null; then
-              echo "no desktop release for $DESKTOP_TAG yet: building"
-              desktop=true
-            fi
+            # A failed build is retried every day until the current official versions have their desktop release
+            # (04/11: v35.0.3 failed once, then nothing was built for 5 days). Both apps of the release count: on
+            # 19/12 the Windows job failed, and Meet v2.3.7 was never built again since v35.0.6 had its release.
+            notes=$(gh api "repos/${{ github.repository }}/releases?per_page=20" --jq '.[].body')
+            for built in "nextcloud/desktop $DESKTOP_TAG " "Orneos Meet desktop $TALK_DESKTOP_TAG:"; do
+              if ! grep -F "$built" <<< "$notes" >/dev/null; then
+                echo "no release with $built yet: building"
+                desktop=true
+              fi
+            done
+            # Same for the Android apps: the last job that ran for the current version must have passed
+            jobs=$(for id in $(gh run list --repo "${{ github.repository }}" --workflow build.yml --limit 15 --json databaseId --jq '.[].databaseId'); do
+              gh run view "$id" --repo "${{ github.repository }}" --json jobs \
+                --jq '.jobs[] | select(.conclusion != "" and .conclusion != "skipped") | "\(.name)=\(.conclusion)"'
+            done)
+            for app in "android $ANDROID_TAG" "talk $TALK_TAG" "passwords $PASSWORDS_TAG"; do
+              last=$(grep -m1 -F "$app=" <<< "$jobs" || true)
+              if [ -n "$last" ] && [ "$last" != "$app=success" ]; then
+                echo "last job: $last, building again"
+                mobile=true
+              fi
+            done
           fi
           if ! git diff --quiet versions.env; then
             git config user.name "orneos-bot" && git config user.email "contact@orneos.eu"
