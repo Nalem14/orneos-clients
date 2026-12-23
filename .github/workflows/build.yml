@@ -401,8 +401,9 @@ jobs:
         include:
           - { os: ubuntu-latest, build: 'build:linux', package: 'package:linux', label: linux-x64 }
           - { os: windows-latest, build: 'build:windows:x64', package: 'package:windows:x64:exe', label: windows-x64 }
-          # macos-26: no macos-15 machine was free on 23/12 (three attempts, 15 minutes each)
-          - { os: macos-26, build: 'build:mac', package: 'package:mac', label: macos-universal }
+          # An Intel machine builds the universal app too: GitHub had almost no free Apple Silicon one on 23/12 (macos-15 or
+          # macos-26, all day), and Intel ones at every attempt. Kept by GitHub until 08/2027.
+          - { os: macos-15-intel, build: 'build:mac', package: 'package:mac', label: macos-universal }
     runs-on: ${{ matrix.os }}
     # talk-desktop defaults CHANNEL to "dev" (title bar "… Dev"); published builds must be stable
     env:
@@ -425,6 +426,11 @@ jobs:
           APP=$(find out -maxdepth 2 -name 'Orneos Meet.app' -type d | head -1)
           [ -n "$APP" ] || { echo "Orneos Meet.app not found"; find out -maxdepth 3; exit 1; }
           codesign --force --deep --sign - "$APP" && codesign --verify --deep --strict "$APP"
+          lipo "$APP/Contents/MacOS/Orneos Meet" -verify_arch x86_64 arm64 || { echo "the app is not universal"; exit 1; }
+          "$APP/Contents/MacOS/Orneos Meet" > "$RUNNER_TEMP/meet.log" 2>&1 & PID=$!
+          sleep 20
+          kill -0 $PID || { echo "Orneos Meet stopped by itself"; cat "$RUNNER_TEMP/meet.log"; exit 1; }
+          kill $PID
       - name: Package
         working-directory: upstream
         run: npm run ${{ matrix.package }}
