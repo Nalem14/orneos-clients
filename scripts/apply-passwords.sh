@@ -69,8 +69,7 @@ for path in glob.glob(os.path.join(main, 'res/values*/strings.xml')):
 # 4. No server to choose: the sign-in opens straight on Orneos (Login Flow v1 of app.orneos.eu); the card stays,
 #    filled in, if the person goes back
 login = os.path.join(java, 'ui/components/LoginView.kt')
-patch(login, 'val (urlText, setUrlText) = rememberSaveable { mutableStateOf("") }',
-      'val (urlText, setUrlText) = rememberSaveable { mutableStateOf("https://app.orneos.eu") }')
+patch(login, 'val urlState = rememberTextFieldState()', 'val urlState = rememberTextFieldState("https://app.orneos.eu")')
 patch(login, 'import androidx.compose.runtime.Composable\n',
       'import androidx.compose.runtime.Composable\nimport androidx.compose.runtime.LaunchedEffect\n')
 patch(login, '''    Box(
@@ -106,9 +105,11 @@ patch(login, '"${stringResource(R.string.example)}: https://cloud.example.com/"'
 patch(login, 'settings.userAgentString = it.getString(R.string.app_name)', 'settings.userAgentString = "Orneos Passwords (Android)"')
 
 # 5. Orneos colours by default: the cloud's accent (Klein, theming) until the person changes it in the settings
-prefs = os.path.join(java, 'utils/PreferencesManager.kt')
+prefs = os.path.join(java, 'preferences/PreferencesManager.kt')
 patch(prefs, 'getPreference(PreferenceKeys.INSTANCE_COLOR, "#745bca")', 'getPreference(PreferenceKeys.INSTANCE_COLOR, "#002FA7")')
 patch(prefs, 'getPreference(PreferenceKeys.USE_NEXTCLOUD_INSTANCE_COLOR, false)', 'getPreference(PreferenceKeys.USE_NEXTCLOUD_INSTANCE_COLOR, true)')
+# Since 1.3.0 the colours of the phone (Android 12+) win unless the instance colour is on: same default there
+patch(prefs, 'preferences[PreferenceKeys.USE_NEXTCLOUD_INSTANCE_COLOR] ?: false', 'preferences[PreferenceKeys.USE_NEXTCLOUD_INSTANCE_COLOR] ?: true')
 PY
 
 echo "passwords overlay applied on $(git -C "$SRC" describe --tags 2>/dev/null || echo "$SRC")"
